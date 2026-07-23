@@ -1,4 +1,5 @@
 import {
+  ComputeBudgetProgram,
   Connection,
   Keypair,
   PublicKey,
@@ -19,15 +20,27 @@ export class ChainContext {
   readonly partner: Keypair;
   readonly dbc: DynamicBondingCurveClient;
   readonly cpAmm: CpAmm;
+  readonly priorityFeeMicroLamports: number;
 
   constructor(env: Env) {
     this.connection = new Connection(env.rpcUrl, 'confirmed');
     this.partner = loadOrCreateKeypair(env.partnerKeypairPath);
     this.dbc = new DynamicBondingCurveClient(this.connection, 'confirmed');
     this.cpAmm = new CpAmm(this.connection);
+    this.priorityFeeMicroLamports = env.priorityFeeMicroLamports;
   }
 
   async send(tx: Transaction, signers: Keypair[], label: string): Promise<string> {
+    if (
+      this.priorityFeeMicroLamports > 0 &&
+      !tx.instructions.some((ix) => ix.programId.equals(ComputeBudgetProgram.programId))
+    ) {
+      tx.instructions.unshift(
+        ComputeBudgetProgram.setComputeUnitPrice({
+          microLamports: this.priorityFeeMicroLamports,
+        })
+      );
+    }
     try {
       const sig = await sendAndConfirmTransaction(this.connection, tx, signers, {
         commitment: 'confirmed',

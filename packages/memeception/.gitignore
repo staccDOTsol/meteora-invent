@@ -7,3 +7,4 @@
 dist/
 .turbo/
 e2e-report*.json
+mainnet-report*.json
