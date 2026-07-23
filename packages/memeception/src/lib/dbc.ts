@@ -6,16 +6,18 @@ import {
   DAMM_V2_MIGRATION_FEE_ADDRESS,
   deriveDammV2PoolAddress,
   deriveDbcPoolAddress,
+  deriveDbcPoolAuthority,
   getPriceFromSqrtPrice,
   MigrationFeeOption,
   MigrationOption,
   PoolConfig,
+  swapQuotePartialFill,
   TokenDecimal,
   TokenType,
   TokenUpdateAuthorityOption,
   VirtualPool,
 } from '@meteora-ag/dynamic-bonding-curve-sdk';
-import { Keypair, PublicKey } from '@solana/web3.js';
+import { Keypair, LAMPORTS_PER_SOL, PublicKey, SystemProgram, Transaction } from '@solana/web3.js';
 import BN from 'bn.js';
 import Decimal from 'decimal.js';
 import { RiskTier } from '../types';
@@ -196,20 +198,41 @@ export async function dbcSwap(ctx: ChainContext, params: DbcSwapParams): Promise
   if (!info) throw new Error(`DBC pool not found for base mint ${params.baseMint.toBase58()}`);
 
   const currentPoint = await currentActivationPoint(ctx, info.config.activationType);
-  const quote = ctx.dbc.pool.swapQuote({
-    virtualPool: info.state,
-    config: info.config,
-    swapBaseForQuote: params.swapBaseForQuote,
-    amountIn: params.amountIn,
-    slippageBps: 100,
-    hasReferral: false,
-    eligibleForFirstSwapWithMinFee: false,
-    currentPoint,
-  });
+  let amountIn = params.amountIn;
+  let minimumAmountOut: BN;
+  try {
+    const quote = ctx.dbc.pool.swapQuote({
+      virtualPool: info.state,
+      config: info.config,
+      swapBaseForQuote: params.swapBaseForQuote,
+      amountIn,
+      slippageBps: 100,
+      hasReferral: false,
+      eligibleForFirstSwapWithMinFee: false,
+      currentPoint,
+    });
+    minimumAmountOut = quote.minimumAmountOut;
+  } catch (error) {
+    if (!(error instanceof Error) || !error.message.includes('Insufficient Liquidity')) throw error;
+    // The requested amount overshoots the remaining curve capacity (final buy
+    // before migration): clamp to a partial fill of what the curve can absorb.
+    const partial = swapQuotePartialFill(
+      info.state,
+      info.config,
+      params.swapBaseForQuote,
+      amountIn,
+      100,
+      false,
+      currentPoint,
+      false
+    );
+    amountIn = partial.includedFeeInputAmount;
+    minimumAmountOut = partial.minimumAmountOut ?? partial.outputAmount;
+  }
 
   const tx = await ctx.dbc.pool.swap({
-    amountIn: params.amountIn,
-    minimumAmountOut: quote.minimumAmountOut,
+    amountIn,
+    minimumAmountOut,
     owner: params.owner.publicKey,
     pool: info.pool,
     swapBaseForQuote: params.swapBaseForQuote,
@@ -257,6 +280,22 @@ export async function migrateDbcPoolToDammV2(
       throw new Error(
         `Curve not complete: quoteReserve ${info.state.quoteReserve.toString()} < threshold ${info.config.migrationQuoteThreshold.toString()}`
       );
+    }
+    // The DBC pool authority PDA fronts rent for the new DAMM v2 accounts.
+    // On a fresh local fork it holds 0 lamports (on devnet/mainnet it is
+    // continuously topped up by protocol fees) — top it up if needed.
+    const poolAuthority = deriveDbcPoolAuthority();
+    const authorityBalance = await ctx.connection.getBalance(poolAuthority);
+    const minAuthorityLamports = 0.05 * LAMPORTS_PER_SOL;
+    if (authorityBalance < minAuthorityLamports) {
+      const topUp = new Transaction().add(
+        SystemProgram.transfer({
+          fromPubkey: ctx.partner.publicKey,
+          toPubkey: poolAuthority,
+          lamports: Math.ceil(minAuthorityLamports - authorityBalance),
+        })
+      );
+      sigs.push(await ctx.send(topUp, [ctx.partner], 'fund-dbc-pool-authority'));
     }
     const { transaction, firstPositionNftKeypair, secondPositionNftKeypair } =
       await ctx.dbc.migration.migrateToDammV2({
