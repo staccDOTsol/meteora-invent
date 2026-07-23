@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>MEMECEPTION — recursive meme wars</title>
+<style>
+  :root {
+    --bg: #0b0e14; --panel: #121724; --line: #223; --text: #e6e9f0;
+    --dim: #8b93a7; --green: #3ddc84; --red: #ff5470; --gold: #ffd166; --purple: #a78bfa;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  header { padding: 18px 24px; border-bottom: 1px solid var(--line); display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; }
+  h1 { margin: 0; font-size: 20px; letter-spacing: 2px; }
+  h1 .flame { color: var(--red); } h1 .deep { color: var(--purple); }
+  #epoch { color: var(--dim); }
+  main { display: grid; grid-template-columns: 1.2fr 1fr; gap: 16px; padding: 16px 24px; max-width: 1400px; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+  h2 { margin: 0 0 12px; font-size: 13px; text-transform: uppercase; letter-spacing: 1.5px; color: var(--dim); }
+  ul.tree, ul.tree ul { list-style: none; margin: 0; padding-left: 18px; border-left: 1px dashed var(--line); }
+  ul.tree { padding-left: 0; border-left: none; }
+  .node { padding: 6px 8px; margin: 4px 0; border-radius: 6px; background: #0f1420; border: 1px solid var(--line); }
+  .node .sym { color: var(--gold); font-weight: 700; }
+  .node .mint { color: var(--dim); font-size: 11px; }
+  .node .score { color: var(--green); }
+  .node .badge { font-size: 10px; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--line); color: var(--dim); margin-left: 6px; }
+  .badge.migrated { color: var(--green); border-color: var(--green); }
+  .badge.bonding { color: var(--gold); border-color: var(--gold); }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--dim); font-weight: 500; }
+  .win { color: var(--green); font-weight: 700; }
+  .lose { color: var(--red); }
+  .status-settled { color: var(--green); } .status-pending { color: var(--gold); }
+  .status-failed { color: var(--red); } .status-settling { color: var(--purple); }
+  details.txs { color: var(--dim); font-size: 11px; }
+  button { background: #1a2233; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; cursor: pointer; font: inherit; }
+  button:hover { border-color: var(--purple); }
+  form.launch { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 8px; }
+  form.launch input, form.launch select { background: #0f1420; border: 1px solid var(--line); border-radius: 6px; color: var(--text); padding: 6px 8px; font: inherit; }
+  form.launch button { grid-column: span 2; }
+  #log { color: var(--dim); font-size: 11px; white-space: pre-wrap; max-height: 140px; overflow: auto; }
+  .full { grid-column: span 2; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } .full { grid-column: span 1; } }
+</style>
+</head>
+<body>
+<header>
+  <h1><span class="flame">MEME</span><span class="deep">CEPTION</span></h1>
+  <div id="epoch">epoch: —</div>
+  <button id="closeEpoch">close epoch (admin)</button>
+  <button id="crank">crank migrations</button>
+</header>
+<main>
+  <section>
+    <h2>Tribe tree</h2>
+    <div id="tree">loading…</div>
+    <h2 style="margin-top:16px">Launch a meme</h2>
+    <form class="launch" id="launchForm">
+      <input name="name" placeholder="name" required />
+      <input name="symbol" placeholder="symbol" required />
+      <input name="parentMint" placeholder="parent mint (blank = SOL root)" />
+      <select name="riskTier"><option>DEGEN</option><option>TURTLE</option></select>
+      <button type="submit">LAUNCH</button>
+    </form>
+  </section>
+  <section>
+    <h2>Battle log</h2>
+    <div id="battles">loading…</div>
+  </section>
+  <section class="full">
+    <h2>Console</h2>
+    <div id="log"></div>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const short = (m) => m ? m.slice(0, 4) + '…' + m.slice(-4) : '—';
+const log = (msg) => { $('log').textContent = `[${new Date().toLocaleTimeString()}] ${msg}\n` + $('log').textContent; };
+
+async function api(path, opts) {
+  const res = await fetch(path, opts);
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || res.statusText);
+  return body;
+}
+
+function renderNode(n) {
+  const status = n.dammV2Pool ? '<span class="badge migrated">migrated</span>'
+    : n.dbcPool ? '<span class="badge bonding">bonding</span>'
+    : '<span class="badge">external</span>';
+  const kids = n.children.length
+    ? '<ul>' + n.children.map((c) => '<li>' + renderNode(c) + '</li>').join('') + '</ul>' : '';
+  return `<div class="node">
+    <span class="sym">${n.symbol}</span> ${n.name} ${status}
+    <span class="badge">${n.riskTier ?? 'root'}</span><br/>
+    <span class="mint" title="${n.mint}">${short(n.mint)}</span> ·
+    <span class="score">score ${Number(n.score).toPrecision(6)}</span>
+    <span class="mint">(${short(n.scoreDenom)})</span>
+  </div>${kids}`;
+}
+
+async function refreshTree() {
+  const data = await api('/tree');
+  const e = data.epoch;
+  if (e) {
+    const left = Math.max(0, e.endTs - Math.floor(Date.now() / 1000));
+    $('epoch').textContent = `epoch #${e.id} · ${e.status} · ${left}s left`;
+  }
+  $('tree').innerHTML = data.roots.length
+    ? '<ul class="tree">' + data.roots.map((r) => '<li>' + renderNode(r) + '</li>').join('') + '</ul>'
+    : 'no memes yet — launch one below';
+}
+
+async function refreshBattles() {
+  const battles = await api('/battles');
+  if (!battles.length) { $('battles').textContent = 'no battles yet'; return; }
+  $('battles').innerHTML = '<table><tr><th>#</th><th>epoch</th><th>fight</th><th>Δ scores</th><th>status</th><th></th></tr>'
+    + battles.map((b) => {
+      const winA = b.winner === b.nodeA;
+      const txs = b.settlementTxs.map((t) => `• ${t.step}${t.sig ? ' ' + t.sig.slice(0, 16) + '…' : ''}${t.detail ? ' — ' + t.detail : ''}`).join('<br/>');
+      return `<tr>
+        <td>${b.id}</td><td>${b.epochId}</td>
+        <td><span class="${winA ? 'win' : 'lose'}">${short(b.nodeA)}</span> vs <span class="${winA ? 'lose' : 'win'}">${short(b.nodeB)}</span></td>
+        <td>${Number(b.scoreA).toPrecision(4)} / ${Number(b.scoreB).toPrecision(4)}</td>
+        <td class="status-${b.status}">${b.status}</td>
+        <td>${b.status === 'pending' || b.status === 'failed' ? `<button onclick="settle(${b.id})">settle</button>` : ''}
+            ${b.settlementTxs.length ? `<details class="txs"><summary>txs</summary>${txs}</details>` : ''}</td>
+      </tr>`;
+    }).join('') + '</table>';
+}
+
+window.settle = async (id) => {
+  log(`settling battle ${id}…`);
+  try { await api(`/admin/settle/${id}`, { method: 'POST' }); log(`battle ${id} settled`); }
+  catch (e) { log(`settle failed: ${e.message}`); }
+  refreshBattles();
+};
+
+$('closeEpoch').onclick = async () => {
+  log('closing epoch…');
+  try {
+    const r = await api('/admin/epoch/close', { method: 'POST' });
+    log(`epoch ${r.closedEpoch.id} closed → ${r.battles.length} battle(s)`);
+  } catch (e) { log(`close failed: ${e.message}`); }
+  refreshAll();
+};
+
+$('crank').onclick = async () => {
+  log('cranking migrations…');
+  try {
+    const r = await api('/admin/crank', { method: 'POST' });
+    log(r.migrated.length ? r.migrated.map((m) => `migrated ${short(m.mint)} → ${short(m.dammV2Pool)}`).join('; ') : 'nothing to migrate');
+  } catch (e) { log(`crank failed: ${e.message}`); }
+  refreshAll();
+};
+
+$('launchForm').onsubmit = async (ev) => {
+  ev.preventDefault();
+  const f = new FormData(ev.target);
+  const body = { name: f.get('name'), symbol: f.get('symbol'), riskTier: f.get('riskTier') };
+  if (f.get('parentMint')) body.parentMint = f.get('parentMint');
+  log(`launching ${body.symbol}…`);
+  try {
+    const r = await api('/launch', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    log(`launched ${r.node.symbol} mint=${r.node.mint} pool=${r.node.dbcPool}`);
+    ev.target.reset();
+  } catch (e) { log(`launch failed: ${e.message}`); }
+  refreshAll();
+};
+
+function refreshAll() { refreshTree().catch((e) => log(e.message)); refreshBattles().catch((e) => log(e.message)); }
+refreshAll();
+setInterval(refreshAll, 7000);
+</script>
+</body>
+</html>
