@@ -1,0 +1,46 @@
+{
+  "name": "@meteora-invent/memeception",
+  "version": "0.1.0",
+  "private": true,
+  "description": "MEMECEPTION - recursive meme launchpad + tribal-war engine on Meteora Dynamic Bonding Curve",
+  "main": "./src/index.ts",
+  "scripts": {
+    "clean": "rm -rf node_modules .turbo dist",
+    "dev": "tsx watch src/server.ts",
+    "start": "tsx src/server.ts",
+    "e2e": "tsx src/e2e/devnet.ts",
+    "test": "vitest run",
+    "lint": "eslint . --ext .ts,.js",
+    "lint:fix": "eslint . --ext .ts,.js --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "type-check": "tsc --noEmit"
+  },
+  "keywords": ["meteora", "dbc", "launchpad", "memecoin"],
+  "license": "ISC",
+  "dependencies": {
+    "@meteora-ag/cp-amm-sdk": "^1.3.7",
+    "@meteora-ag/dynamic-bonding-curve-sdk": "^1.5.3",
+    "@solana/spl-token": "^0.4.14",
+    "@solana/web3.js": "^1.98.4",
+    "better-sqlite3": "^12.4.1",
+    "bn.js": "^5.2.2",
+    "decimal.js": "^10.6.0",
+    "dotenv": "^17.2.2",
+    "fastify": "^5.2.0"
+  },
+  "devDependencies": {
+    "@eslint/eslintrc": "^3.3.1",
+    "@meteora-invent/config": "workspace:*",
+    "@meteora-invent/config-eslint": "workspace:*",
+    "@meteora-invent/config-prettier": "workspace:*",
+    "@meteora-invent/config-typescript": "workspace:*",
+    "@types/better-sqlite3": "^7.6.12",
+    "@types/bn.js": "^5.1.5",
+    "@types/node": "^24.5.2",
+    "eslint": "^9.36.0",
+    "tsx": "^4.20.5",
+    "typescript": "^5.9.2",
+    "vitest": "^3.2.4"
+  }
+}

@@ -4,3 +4,6 @@ packages:
   - "packages/*"
   - "packages/config/*"
   - "packages/shared/*"
+
+onlyBuiltDependencies:
+  - better-sqlite3
